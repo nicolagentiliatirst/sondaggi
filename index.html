@@ -21,7 +21,7 @@
     .subtitle { color: #57606a; font-size: 0.9rem; margin-top: 4px; }
     .badge { background: var(--primary-light); color: var(--primary); padding: 6px 14px; border-radius: 20px; font-weight: 600; font-size: 0.9rem; }
     
-    /* Placeholder di caricamento */
+    /* Placeholder di caricamento iniziale */
     .loading-container {
       background: #fff;
       border: 1px solid var(--border);
@@ -31,9 +31,9 @@
       box-shadow: 0 1px 3px rgba(0,0,0,0.04);
     }
     .spinner {
-      width: 40px;
-      height: 40px;
-      margin: 0 auto 16px auto;
+      width: 38px;
+      height: 38px;
+      margin: 0 auto 14px auto;
       border: 4px solid var(--primary-light);
       border-top: 4px solid var(--primary);
       border-radius: 50%;
@@ -43,13 +43,37 @@
       0% { transform: rotate(0deg); }
       100% { transform: rotate(360deg); }
     }
-    .loading-text { font-size: 1rem; font-weight: 500; color: #57606a; }
+    .loading-text { font-size: 0.95rem; font-weight: 500; color: #57606a; }
 
     .grid-layout { display: none; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
     @media (max-width: 900px) { .grid-layout { grid-template-columns: 1fr; } }
 
-    .card { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
+    .card {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 20px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+      position: relative;
+      overflow: hidden;
+    }
     .card h2 { margin-top: 0; font-size: 1.15rem; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+
+    /* Overlay di caricamento sulle singole card (sinistra / destra) */
+    .card-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(255, 255, 255, 0.85);
+      backdrop-filter: blur(1.5px);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 10;
+      padding: 20px;
+      text-align: center;
+    }
+    .card-overlay.active { display: flex; }
 
     /* Box identità utente bloccato */
     .user-identity-box {
@@ -143,16 +167,21 @@
 
   <div id="globalAlert" class="alert-box"></div>
 
-  <!-- PLACEHOLDER DI CARICAMENTO -->
+  <!-- PLACEHOLDER DI CARICAMENTO INIZIALE -->
   <div id="loadingPlaceholder" class="loading-container">
     <div class="spinner"></div>
     <div class="loading-text">Verifica accesso e caricamento disponibilità in corso...</div>
   </div>
 
-  <!-- CONTENUTO PRINCIPALE (NASCOSTO FINO AL TERMINE DEL CARICAMENTO) -->
+  <!-- CONTENUTO PRINCIPALE -->
   <div id="mainGrid" class="grid-layout">
     <!-- COLONNA SINISTRA: INPUT UTENTE -->
     <div class="card">
+      <div id="leftOverlay" class="card-overlay">
+        <div class="spinner"></div>
+        <div class="loading-text">Salvataggio delle tue preferenze in corso...</div>
+      </div>
+
       <h2>La tua disponibilità</h2>
       
       <div class="user-identity-box">
@@ -174,6 +203,11 @@
 
     <!-- COLONNA DESTRA: RISULTATI AGGREGATI -->
     <div class="card">
+      <div id="rightOverlay" class="card-overlay">
+        <div class="spinner"></div>
+        <div class="loading-text">Aggiornamento situazione complessiva...</div>
+      </div>
+
       <h2>Situazione Complessiva</h2>
       <table id="resultsTable"></table>
       
@@ -194,7 +228,7 @@
 <script>
   // ================= CONFIGURAZIONE =================
   const SCRIPT_URL = "https://script.google.com/macros/s/AKfycby0TBhBj79AhUYg2EHfN07gp8chSqU7Ck7MZSfd5BWD86yFfvSEgPnJgXuS9S5c27Vk9A/exec";
-  
+ 
   const DAYS = ["Lun", "Mar", "Mer", "Gio", "Ven"];
   const TIME_SLOTS = [
     "09:00 - 10:00",
@@ -306,13 +340,21 @@
     document.getElementById("loadingPlaceholder").style.display = "none";
   }
 
+  function setCardLoading(side, active) {
+    const el = document.getElementById(side === "left" ? "leftOverlay" : "rightOverlay");
+    if (el) {
+      if (active) el.classList.add("active");
+      else el.classList.remove("active");
+    }
+  }
+
   function showAlert(msg, type) {
     const el = document.getElementById("globalAlert");
     el.textContent = msg;
     el.className = `alert-box ${type}`;
   }
 
-  async function loadPollData() {
+  async function loadPollData(isRefresh = false) {
     const mainGrid = document.getElementById("mainGrid");
 
     if (!POLL_ID || !USER_TOKEN) {
@@ -328,9 +370,11 @@
       const data = await res.json();
 
       hideLoader();
+      if (isRefresh) setCardLoading("right", false);
 
       if (data.status === "unauthorized" || !data.currentUser) {
         document.getElementById("pollTitle").textContent = "Accesso negato";
+        mainGrid.style.display = "none";
         showAlert("Sondaggio privato, accesso non autorizzato.", "error");
         return;
       }
@@ -340,7 +384,6 @@
         return;
       }
 
-      // Mostra la griglia e il badge dei votanti
       mainGrid.style.display = "grid";
       document.getElementById("voterCountBadge").style.display = "inline-block";
 
@@ -375,6 +418,7 @@
       renderResults();
     } catch (err) {
       hideLoader();
+      if (isRefresh) setCardLoading("right", false);
       showAlert("Impossibile connettersi al server.", "error");
     }
   }
@@ -460,8 +504,11 @@
     const btn = document.getElementById("saveBtn");
 
     btn.disabled = true;
-    statusMsg.style.color = "#57606a";
-    statusMsg.textContent = "Salvataggio in corso...";
+    statusMsg.textContent = "";
+    
+    // Attiva il loading su entrambe le colonne
+    setCardLoading("left", true);
+    setCardLoading("right", true);
 
     try {
       await fetch(SCRIPT_URL, {
@@ -475,19 +522,27 @@
         })
       });
 
-      statusMsg.style.color = "#1b5e20";
-      statusMsg.textContent = "Disponibilità salvata con successo!";
-      setTimeout(loadPollData, 1200);
+      // Attende 1.2s per dare tempo a Google Sheets di scrivere la riga, poi sblocca a sinistra e ricarica a destra
+      setTimeout(async () => {
+        setCardLoading("left", false);
+        btn.disabled = false;
+        statusMsg.style.color = "#1b5e20";
+        statusMsg.textContent = "Disponibilità salvata con successo!";
+        
+        await loadPollData(true);
+      }, 1200);
+
     } catch (err) {
+      setCardLoading("left", false);
+      setCardLoading("right", false);
+      btn.disabled = false;
       statusMsg.style.color = "#cf222e";
       statusMsg.textContent = "Errore durante il salvataggio.";
-    } finally {
-      btn.disabled = false;
     }
   }
 
   buildTables();
-  loadPollData();
+  loadPollData(false);
 </script>
 </body>
 </html>
