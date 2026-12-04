@@ -21,7 +21,31 @@
     .subtitle { color: #57606a; font-size: 0.9rem; margin-top: 4px; }
     .badge { background: var(--primary-light); color: var(--primary); padding: 6px 14px; border-radius: 20px; font-weight: 600; font-size: 0.9rem; }
     
-    .grid-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
+    /* Placeholder di caricamento */
+    .loading-container {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 60px 20px;
+      text-align: center;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+    }
+    .spinner {
+      width: 40px;
+      height: 40px;
+      margin: 0 auto 16px auto;
+      border: 4px solid var(--primary-light);
+      border-top: 4px solid var(--primary);
+      border-radius: 50%;
+      animation: spin 0.9s linear infinite;
+    }
+    @keyframes spin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+    .loading-text { font-size: 1rem; font-weight: 500; color: #57606a; }
+
+    .grid-layout { display: none; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
     @media (max-width: 900px) { .grid-layout { grid-template-columns: 1fr; } }
 
     .card { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
@@ -100,7 +124,7 @@
       border: 1px solid #d8dee4;
     }
 
-    .alert-box { padding: 12px; border-radius: 6px; margin-bottom: 16px; font-size: 0.9rem; font-weight: 500; display: none; }
+    .alert-box { padding: 14px; border-radius: 6px; margin-bottom: 16px; font-size: 0.95rem; font-weight: 500; display: none; }
     .alert-box.error { background: #ffebe9; color: #cf222e; border: 1px solid #ff8182; display: block; }
     .alert-box.warning { background: #fff8c5; color: #9a6700; border: 1px solid #d4a72c; display: block; }
     .status-msg { margin-top: 10px; font-size: 0.9rem; font-weight: 500; }
@@ -111,23 +135,30 @@
 <div class="container">
   <header>
     <div>
-      <h1 id="pollTitle">Caricamento sondaggio...</h1>
+      <h1 id="pollTitle">Sondaggio Disponibilità</h1>
       <div class="subtitle" id="pollDates"></div>
     </div>
-    <div class="badge" id="voterCountBadge">Votanti: -/-</div>
+    <div class="badge" id="voterCountBadge" style="display:none;">Votanti: -/-</div>
   </header>
 
   <div id="globalAlert" class="alert-box"></div>
 
-  <div class="grid-layout">
+  <!-- PLACEHOLDER DI CARICAMENTO -->
+  <div id="loadingPlaceholder" class="loading-container">
+    <div class="spinner"></div>
+    <div class="loading-text">Verifica accesso e caricamento disponibilità in corso...</div>
+  </div>
+
+  <!-- CONTENUTO PRINCIPALE (NASCOSTO FINO AL TERMINE DEL CARICAMENTO) -->
+  <div id="mainGrid" class="grid-layout">
     <!-- COLONNA SINISTRA: INPUT UTENTE -->
     <div class="card">
       <h2>La tua disponibilità</h2>
       
       <div class="user-identity-box">
         <div class="user-info">
-          <strong id="displayUserName">Utente non identificato</strong>
-          <span id="displayUserEmail">Usa il link personale ricevuto via email</span>
+          <strong id="displayUserName">-</strong>
+          <span id="displayUserEmail">-</span>
         </div>
         <button id="saveBtn" onclick="submitVote()" disabled>Salva</button>
       </div>
@@ -271,6 +302,10 @@
     DAYS.forEach((_, dIdx) => TIME_SLOTS.forEach((_, sIdx) => setSlot(`${dIdx}-${sIdx}`, state)));
   }
 
+  function hideLoader() {
+    document.getElementById("loadingPlaceholder").style.display = "none";
+  }
+
   function showAlert(msg, type) {
     const el = document.getElementById("globalAlert");
     el.textContent = msg;
@@ -278,8 +313,12 @@
   }
 
   async function loadPollData() {
-    if (!POLL_ID) {
-      showAlert("Link incompleto: parametro sondaggio mancante.", "error");
+    const mainGrid = document.getElementById("mainGrid");
+
+    if (!POLL_ID || !USER_TOKEN) {
+      hideLoader();
+      document.getElementById("pollTitle").textContent = "Accesso negato";
+      showAlert("Sondaggio privato, accesso non autorizzato.", "error");
       return;
     }
 
@@ -288,16 +327,27 @@
       const res = await fetch(url);
       const data = await res.json();
 
+      hideLoader();
+
+      if (data.status === "unauthorized" || !data.currentUser) {
+        document.getElementById("pollTitle").textContent = "Accesso negato";
+        showAlert("Sondaggio privato, accesso non autorizzato.", "error");
+        return;
+      }
+
       if (data.status !== "ok") {
         showAlert(data.message || "Errore nel caricamento del sondaggio.", "error");
         return;
       }
 
+      // Mostra la griglia e il badge dei votanti
+      mainGrid.style.display = "grid";
+      document.getElementById("voterCountBadge").style.display = "inline-block";
+
       document.getElementById("pollTitle").textContent = data.title;
       const closeDate = new Date(data.closeDate).toLocaleString("it-IT", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
       document.getElementById("pollDates").textContent = `Scadenza sondaggio: ${closeDate}`;
 
-      // Verifica stato temporale
       let isOpen = true;
       if (data.pollState === "NOT_OPEN_YET") {
         showAlert("Il sondaggio non è ancora aperto.", "warning");
@@ -307,31 +357,24 @@
         isOpen = false;
       }
 
-      // Verifica identità utente
-      if (data.currentUser) {
-        document.getElementById("displayUserName").textContent = data.currentUser.name;
-        document.getElementById("displayUserEmail").textContent = data.currentUser.email;
-        
-        // Ripristina eventuali selezioni già salvate dall'utente
-        selectedSlots.clear();
-        (data.currentUser.availability || []).forEach(k => setSlot(k, true));
+      document.getElementById("displayUserName").textContent = data.currentUser.name;
+      document.getElementById("displayUserEmail").textContent = data.currentUser.email;
+      
+      selectedSlots.clear();
+      (data.currentUser.availability || []).forEach(k => setSlot(k, true));
 
-        if (isOpen) {
-          canVote = true;
-          document.getElementById("inputTable").classList.remove("disabled-table");
-          document.getElementById("saveBtn").disabled = false;
-          document.getElementById("btnSelectAll").disabled = false;
-          document.getElementById("btnClearAll").disabled = false;
-        }
-      } else {
-        if (isOpen) {
-          showAlert("Accesso in sola lettura: per votare utilizza il link personale ricevuto via email.", "warning");
-        }
+      if (isOpen) {
+        canVote = true;
+        document.getElementById("inputTable").classList.remove("disabled-table");
+        document.getElementById("saveBtn").disabled = false;
+        document.getElementById("btnSelectAll").disabled = false;
+        document.getElementById("btnClearAll").disabled = false;
       }
 
       participantsData = data.participants || [];
       renderResults();
     } catch (err) {
+      hideLoader();
       showAlert("Impossibile connettersi al server.", "error");
     }
   }
@@ -344,7 +387,6 @@
 
     document.getElementById("voterCountBadge").textContent = `Votanti: ${totalVoted} / ${totalInvited}`;
 
-    // Rendering lista chi ha votato (con eventi hover, non cliccabili)
     const votedListEl = document.getElementById("votedList");
     if (voted.length === 0) {
       votedListEl.innerHTML = `<span style="color:#6e7781;">Nessun voto ancora registrato.</span>`;
@@ -362,7 +404,6 @@
       });
     }
 
-    // Rendering lista in attesa
     const pendingListEl = document.getElementById("pendingList");
     if (pending.length === 0) {
       pendingListEl.innerHTML = `<span style="color:#116329;">Tutti i partecipanti hanno votato!</span>`;
@@ -372,7 +413,6 @@
       ).join("");
     }
 
-    // Calcolo heatmap
     DAYS.forEach((_, dIdx) => {
       TIME_SLOTS.forEach((_, sIdx) => {
         const key = `${dIdx}-${sIdx}`;
