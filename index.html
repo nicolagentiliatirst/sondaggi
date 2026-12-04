@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Disponibilità Settimanale</title>
+  <style>
+    :root {
+      --primary: #1b5e20;
+      --primary-light: #e8f5e9;
+      --border: #d0d7de;
+      --bg: #f6f8fa;
+      --text: #24292f;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; padding: 24px; background: var(--bg); color: var(--text); }
+    .container { max-width: 1200px; margin: 0 auto; }
+    header { margin-bottom: 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+    h1 { margin: 0; font-size: 1.5rem; color: var(--primary); }
+    .badge { background: var(--primary-light); color: var(--primary); padding: 6px 12px; border-radius: 20px; font-weight: 600; font-size: 0.9rem; }
+    
+    .grid-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
+    @media (max-width: 900px) { .grid-layout { grid-template-columns: 1fr; } }
+
+    .card { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
+    .card h2 { margin-top: 0; font-size: 1.15rem; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+
+    .form-row { display: flex; gap: 10px; margin-bottom: 16px; }
+    input[type="text"] { flex: 1; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; font-size: 0.95rem; }
+    button { background: var(--primary); color: #fff; border: none; padding: 10px 18px; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 0.95rem; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    button.secondary { background: #fff; color: var(--text); border: 1px solid var(--border); padding: 6px 12px; font-size: 0.85rem; }
+
+    table { width: 100%; border-collapse: collapse; user-select: none; font-size: 0.88rem; }
+    th, td { border: 1px solid var(--border); text-align: center; padding: 8px 4px; }
+    th { background: var(--primary-light); color: var(--primary); font-weight: 600; }
+    th.clickable { cursor: pointer; }
+    th.clickable:hover { background: #c8e6c9; }
+    td.time-col { font-weight: 500; background: #fafafa; width: 110px; }
+
+    /* Celle interattive sinistra */
+    td.slot-cell { cursor: pointer; transition: background 0.1s; height: 34px; }
+    td.slot-cell:hover { background: #f1f8e9; }
+    td.slot-cell.selected { background: #4caf50; color: white; }
+    td.slot-cell.selected::after { content: "✓"; font-weight: bold; }
+
+    /* Celle risultati destra */
+    td.res-cell { font-weight: 600; position: relative; }
+    
+    .voters-list { margin-top: 16px; font-size: 0.85rem; color: #57606a; }
+    .voter-tag { display: inline-block; background: #eee; padding: 3px 8px; border-radius: 4px; margin: 3px 4px 0 0; cursor: pointer; }
+    .voter-tag:hover { background: #dfe3e8; }
+    .status-msg { margin-top: 10px; font-size: 0.9rem; font-weight: 500; }
+  </style>
+</head>
+<body>
+
+<div class="container">
+  <header>
+    <div>
+      <h1 id="pollTitle">Sondaggio Disponibilità Settimanale</h1>
+      <small style="color: #57606a;">Clicca o trascina sulle celle per indicare quando sei disponibile</small>
+    </div>
+    <div class="badge" id="voterCountBadge">Caricamento...</div>
+  </header>
+
+  <div class="grid-layout">
+    <!-- COLONNA SINISTRA: INPUT UTENTE -->
+    <div class="card">
+      <h2>La tua disponibilità</h2>
+      <div class="form-row">
+        <input type="text" id="userName" placeholder="Inserisci il tuo Nome e Cognome">
+        <button id="saveBtn" onclick="submitVote()">Salva</button>
+      </div>
+      <div style="margin-bottom: 10px; display: flex; gap: 8px;">
+        <button type="button" class="secondary" onclick="selectAll(true)">Seleziona tutto</button>
+        <button type="button" class="secondary" onclick="selectAll(false)">Azzera</button>
+      </div>
+      <table id="inputTable"></table>
+      <div class="status-msg" id="statusMsg"></div>
+    </div>
+
+    <!-- COLONNA DESTRA: RISULTATI AGGREGATI -->
+    <div class="card">
+      <h2>Situazione Complessiva</h2>
+      <table id="resultsTable"></table>
+      <div class="voters-list" id="votersContainer">
+        <strong>Partecipanti (clicca sul nome per modificare il voto):</strong>
+        <div id="votersList">Nessun voto registrato.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  // ================= CONFIGURAZIONE =================
+  const SCRIPT_URL = "INSERISCI_QUI_IL_TUO_URL_GOOGLE_APPS_SCRIPT";
+  
+  const DAYS = ["Lun", "Mar", "Mer", "Gio", "Ven"];
+  // Fasce orarie granulari (puoi aggiungere/modificare liberamente)
+  const TIME_SLOTS = [
+    "09:00 - 10:00",
+    "10:00 - 11:00",
+    "11:00 - 12:00",
+    "12:00 - 13:00",
+    "14:00 - 15:00",
+    "15:00 - 16:00",
+    "16:00 - 17:00",
+    "17:00 - 18:00",
+    "18:00 - 19:00"
+  ];
+  // ==================================================
+
+  const urlParams = new URLSearchParams(window.location.search);
+  const POLL_ID = urlParams.get("poll") || "default";
+  if (urlParams.get("title")) {
+    document.getElementById("pollTitle").textContent = urlParams.get("title");
+  }
+
+  let selectedSlots = new Set(); // Formato: "dayIndex-slotIndex"
+  let allVotes = {};
+  let isDragging = false;
+  let dragMode = true; // true = seleziona, false = deseleziona
+
+  // Inizializza le tabelle
+  function buildTables() {
+    const inputTable = document.getElementById("inputTable");
+    const resultsTable = document.getElementById("resultsTable");
+
+    let headerHTML = `<thead><tr><th>Fascia oraria</th>`;
+    DAYS.forEach((d, dIdx) => {
+      headerHTML += `<th class="clickable" title="Seleziona/Deseleziona colonna" onclick="toggleDay(${dIdx})">${d}</th>`;
+    });
+    headerHTML += `</tr></thead>`;
+
+    let resHeaderHTML = `<thead><tr><th>Fascia oraria</th>`;
+    DAYS.forEach(d => resHeaderHTML += `<th>${d}</th>`);
+    resHeaderHTML += `</tr></thead>`;
+
+    let inputBody = `<tbody>`;
+    let resBody = `<tbody>`;
+
+    TIME_SLOTS.forEach((slot, sIdx) => {
+      inputBody += `<tr><td class="time-col clickable" onclick="toggleSlot(${sIdx})">${slot}</td>`;
+      resBody += `<tr><td class="time-col">${slot}</td>`;
+
+      DAYS.forEach((_, dIdx) => {
+        const key = `${dIdx}-${sIdx}`;
+        inputBody += `<td class="slot-cell" data-key="${key}"></td>`;
+        resBody += `<td class="res-cell" id="res-${key}">0%</td>`;
+      });
+
+      inputBody += `</tr>`;
+      resBody += `</tr>`;
+    });
+
+    inputTable.innerHTML = headerHTML + inputBody + `</tbody>`;
+    resultsTable.innerHTML = resHeaderHTML + resBody + `</tbody>`;
+
+    attachDragEvents();
+  }
+
+  function attachDragEvents() {
+    const cells = document.querySelectorAll(".slot-cell");
+    cells.forEach(cell => {
+      cell.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        isDragging = true;
+        const key = cell.dataset.key;
+        dragMode = !selectedSlots.has(key);
+        setSlot(key, dragMode);
+      });
+      cell.addEventListener("mouseenter", () => {
+        if (isDragging) setSlot(cell.dataset.key, dragMode);
+      });
+    });
+    window.addEventListener("mouseup", () => { isDragging = false; });
+  }
+
+  function setSlot(key, state) {
+    const cell = document.querySelector(`.slot-cell[data-key="${key}"]`);
+    if (state) {
+      selectedSlots.add(key);
+      cell.classList.add("selected");
+    } else {
+      selectedSlots.delete(key);
+      cell.classList.remove("selected");
+    }
+  }
+
+  function toggleDay(dIdx) {
+    const allSelected = TIME_SLOTS.every((_, sIdx) => selectedSlots.has(`${dIdx}-${sIdx}`));
+    TIME_SLOTS.forEach((_, sIdx) => setSlot(`${dIdx}-${sIdx}`, !allSelected));
+  }
+
+  function toggleSlot(sIdx) {
+    const allSelected = DAYS.every((_, dIdx) => selectedSlots.has(`${dIdx}-${sIdx}`));
+    DAYS.forEach((_, dIdx) => setSlot(`${dIdx}-${sIdx}`, !allSelected));
+  }
+
+  function selectAll(state) {
+    DAYS.forEach((_, dIdx) => TIME_SLOTS.forEach((_, sIdx) => setSlot(`${dIdx}-${sIdx}`, state)));
+  }
+
+  // Carica dati da Google Sheets
+  async function loadResults() {
+    try {
+      const res = await fetch(`${SCRIPT_URL}?poll=${encodeURIComponent(POLL_ID)}`);
+      const data = await res.json();
+      if (data.status === "ok") {
+        allVotes = data.votes || {};
+        renderResults();
+      }
+    } catch (err) {
+      document.getElementById("voterCountBadge").textContent = "Errore connessione";
+    }
+  }
+
+  function renderResults() {
+    const voters = Object.keys(allVotes);
+    const totalVoters = voters.length;
+    document.getElementById("voterCountBadge").textContent = `Votanti: ${totalVoters}`;
+
+    const votersListEl = document.getElementById("votersList");
+    if (totalVoters === 0) {
+      votersListEl.innerHTML = "Nessun voto registrato.";
+    } else {
+      votersListEl.innerHTML = voters.map(name => 
+        `<span class="voter-tag" onclick="loadUserVote('${name.replace(/'/g, "\\'")}')">${name}</span>`
+      ).join("");
+    }
+
+    DAYS.forEach((_, dIdx) => {
+      TIME_SLOTS.forEach((_, sIdx) => {
+        const key = `${dIdx}-${sIdx}`;
+        let count = 0;
+        let availableNames = [];
+
+        voters.forEach(name => {
+          if (Array.isArray(allVotes[name]) && allVotes[name].includes(key)) {
+            count++;
+            availableNames.push(name);
+          }
+        });
+
+        const pct = totalVoters > 0 ? Math.round((count / totalVoters) * 100) : 0;
+        const cell = document.getElementById(`res-${key}`);
+        cell.textContent = totalVoters > 0 ? `${pct.toFixed(0)}%` : "-";
+        cell.title = count > 0 ? `Disponibili (${count}/${totalVoters}): ${availableNames.join(", ")}` : "Nessuno disponibile";
+
+        // Scala colore verde proporzionale (stile Google Sheets)
+        if (totalVoters === 0 || pct === 0) {
+          cell.style.backgroundColor = "#ffffff";
+          cell.style.color = "#57606a";
+        } else {
+          const alpha = (pct / 100) * 0.75;
+          cell.style.backgroundColor = `rgba(76, 175, 80, ${alpha})`;
+          cell.style.color = pct > 65 ? "#0b3d0e" : "#1f2328";
+        }
+      });
+    });
+  }
+
+  // Permette di ricaricare i voti di una persona cliccando sul suo nome
+  function loadUserVote(name) {
+    document.getElementById("userName").value = name;
+    selectAll(false);
+    const userSlots = allVotes[name] || [];
+    userSlots.forEach(key => setSlot(key, true));
+    document.getElementById("statusMsg").textContent = `Caricate le preferenze di ${name}. Modifica e clicca Salva.`;
+  }
+
+  // Invia voto a Google Sheets
+  async function submitVote() {
+    const name = document.getElementById("userName").value.trim();
+    const statusMsg = document.getElementById("statusMsg");
+    const btn = document.getElementById("saveBtn");
+
+    if (!name) {
+      statusMsg.style.color = "#cf222e";
+      statusMsg.textContent = "Inserisci il tuo nome prima di salvare.";
+      return;
+    }
+
+    btn.disabled = true;
+    statusMsg.style.color = "#57606a";
+    statusMsg.textContent = "Salvataggio in corso...";
+
+    try {
+      await fetch(SCRIPT_URL, {
+        method: "POST",
+        mode: "no-cors", // Necessario per evitare blocchi CORS con Google Apps Script
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          poll: POLL_ID,
+          name: name,
+          availability: Array.from(selectedSlots)
+        })
+      });
+
+      statusMsg.style.color = "#1b5e20";
+      statusMsg.textContent = "Disponibilità salvata con successo!";
+      
+      // Aggiorna localmente subito e ricarica dal foglio dopo 1.5s
+      allVotes[name] = Array.from(selectedSlots);
+      renderResults();
+      setTimeout(loadResults, 1500);
+    } catch (err) {
+      statusMsg.style.color = "#cf222e";
+      statusMsg.textContent = "Errore durante il salvataggio.";
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  buildTables();
+  loadResults();
+</script>
+</body>
+</html>
